@@ -4,11 +4,12 @@ import path = require('path');
 import fs = require('fs');
 
 import * as dotenv from 'dotenv';
-import { ethers, network } from 'hardhat';
+import hre, { ethers, network } from 'hardhat';
 import { PolygonRollupManager } from '../../typechain-types';
 import { transactionTypes, genOperation } from '../utils';
 import '../../deployment/helpers/utils';
 import updateRollupsParameters from './updateRollup.json';
+import { getDeployerFromParameters, getProviderAdjustingMultiplierGas } from '../../src/utils';
 
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
@@ -78,19 +79,10 @@ async function main() {
     }
 
     // Load deployer
-    let deployer;
-    if (updateRollupsParameters.deployerPvtKey) {
-        deployer = new ethers.Wallet(updateRollupsParameters.deployerPvtKey, currentProvider);
-    } else if (process.env.MNEMONIC) {
-        deployer = ethers.HDNodeWallet.fromMnemonic(
-            ethers.Mnemonic.fromPhrase(process.env.MNEMONIC),
-            "m/44'/60'/0'/0/0",
-        ).connect(currentProvider);
-    } else {
-        [deployer] = await ethers.getSigners();
-    }
+    const deployer = await getDeployerFromParameters(currentProvider, updateRollupsParameters, ethers, hre);
 
-    console.log('Using with: ', deployer.address);
+    const deployerAddress = deployer.address || (await deployer.getAddress());
+    console.log('Using with: ', deployerAddress);
 
     const { polygonRollupManagerAddress } = updateRollupsParameters;
 
@@ -140,9 +132,9 @@ async function main() {
             if (updateRollupsParameters.type === transactionTypes.EOA) {
                 // Check role
                 const UPDATE_ROLLUP_ROLE = ethers.id('UPDATE_ROLLUP_ROLE');
-                if ((await rollupManagerContract.hasRole(UPDATE_ROLLUP_ROLE, deployer.address)) === false) {
+                if ((await rollupManagerContract.hasRole(UPDATE_ROLLUP_ROLE, deployerAddress)) === false) {
                     // log that address has no role
-                    throw new Error(`Address ${deployer.address} does not have the UPDATE_ROLLUP_ROLE role`);
+                    throw new Error(`Address ${deployerAddress} does not have the UPDATE_ROLLUP_ROLE role`);
                 }
                 console.log(`Updating rollup ${rollupAddress}...`);
                 try {

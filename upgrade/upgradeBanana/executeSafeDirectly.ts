@@ -1,0 +1,185 @@
+import path = require('path');
+import fs = require('fs');
+import * as dotenv from 'dotenv';
+import hre, { ethers } from 'hardhat';
+
+dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+
+const SAFE_ADDRESS = '0x75046Aa32C54b058609cc511fdf97AD5a6FDD455';
+const TIMELOCK_ADDRESS = '0x65740263F31C17e2b29e993A7507c766b96acA53';
+
+// Minimal Safe ABI for what we need
+const SAFE_ABI = [
+    'function getThreshold() view returns (uint256)',
+    'function nonce() view returns (uint256)',
+    'function getOwners() view returns (address[])',
+    'function execTransaction(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address refundReceiver, bytes signatures) payable returns (bool)',
+    'function getTransactionHash(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address refundReceiver, uint256 _nonce) view returns (bytes32)',
+    'function approveHash(bytes32 hashToApprove)',
+    'function approvedHashes(address owner, bytes32 hash) view returns (uint256)',
+];
+
+async function main() {
+    // Read the timelock calldata
+    const timelockData = JSON.parse(fs.readFileSync(path.join(__dirname, 'timelock_ger_upgrade.json'), 'utf8'));
+
+    console.log('=== Direct Safe Transaction ===\n');
+    console.log('Safe Address:', SAFE_ADDRESS);
+    console.log('Timelock Address:', TIMELOCK_ADDRESS);
+
+    // Get Safe contract
+    const safe = new ethers.Contract(SAFE_ADDRESS, SAFE_ABI, ethers.provider);
+
+    // Get Safe info
+    const [threshold, nonce, owners] = await Promise.all([safe.getThreshold(), safe.nonce(), safe.getOwners()]);
+
+    console.log('\nSafe Info:');
+    console.log('  Threshold:', threshold.toString());
+    console.log('  Nonce:', nonce.toString());
+    console.log('  Owners:', owners);
+
+    // Get KMS signers
+    const kmsSigners = await (hre as any).getKmsSigners();
+    console.log('\nAvailable KMS signers:');
+    for (const signer of kmsSigners) {
+        const addr = await signer.getAddress();
+        const isOwner = owners.map((o: string) => o.toLowerCase()).includes(addr.toLowerCase());
+        console.log(' -', addr, isOwner ? '(owner)' : '(not owner)');
+    }
+
+    // Transaction parameters
+    const txParams = {
+        to: TIMELOCK_ADDRESS,
+        value: 0n,
+        data: timelockData.scheduleData,
+        operation: 0, // Call
+        safeTxGas: 0n,
+        baseGas: 0n,
+        gasPrice: 0n,
+        gasToken: ethers.ZeroAddress,
+        refundReceiver: ethers.ZeroAddress,
+    };
+
+    // Get the transaction hash from the Safe
+    const safeTxHash = await safe.getTransactionHash(
+        txParams.to,
+        txParams.value,
+        txParams.data,
+        txParams.operation,
+        txParams.safeTxGas,
+        txParams.baseGas,
+        txParams.gasPrice,
+        txParams.gasToken,
+        txParams.refundReceiver,
+        nonce,
+    );
+    console.log('\nSafe TX Hash:', safeTxHash);
+
+    // Check which owners have already approved
+    console.log('\nApproval status:');
+    for (const owner of owners) {
+        const approved = await safe.approvedHashes(owner, safeTxHash);
+        console.log(' ', owner, approved > 0n ? '✓ approved' : '✗ not approved');
+    }
+
+    // Get the first KMS signer that is an owner
+    let signer = null;
+    let signerAddress = '';
+    for (const s of kmsSigners) {
+        const addr = await s.getAddress();
+        if (owners.map((o: string) => o.toLowerCase()).includes(addr.toLowerCase())) {
+            signer = s;
+            signerAddress = addr;
+            break;
+        }
+    }
+
+    if (!signer) {
+        console.error('\nNo KMS signer is a Safe owner!');
+        process.exit(1);
+    }
+
+    console.log('\nUsing signer:', signerAddress);
+
+    // Option 1: Use approveHash (on-chain approval)
+    const alreadyApproved = await safe.approvedHashes(signerAddress, safeTxHash);
+    if (alreadyApproved > 0n) {
+        console.log('Already approved by this signer');
+    } else {
+        console.log('\nApproving hash on-chain...');
+        const safeWithSigner = safe.connect(signer);
+        const approveTx = await safeWithSigner.approveHash(safeTxHash);
+        console.log('Approve TX:', approveTx.hash);
+        await approveTx.wait();
+        console.log('Hash approved!');
+    }
+
+    // Check approvals again
+    let approvalCount = 0n;
+    console.log('\nUpdated approval status:');
+    for (const owner of owners) {
+        const approved = await safe.approvedHashes(owner, safeTxHash);
+        if (approved > 0n) approvalCount++;
+        console.log(' ', owner, approved > 0n ? '✓ approved' : '✗ not approved');
+    }
+
+    console.log(`\nApprovals: ${approvalCount}/${threshold}`);
+
+    if (approvalCount >= threshold) {
+        console.log('\n✓ Enough approvals! Ready to execute.');
+        console.log('\nTo execute, run with --execute flag or call execTransaction with:');
+
+        // Build approval-based signatures (0x000...{address}000...01)
+        const approvedOwners = [];
+        for (const owner of owners) {
+            const approved = await safe.approvedHashes(owner, safeTxHash);
+            if (approved > 0n) {
+                approvedOwners.push(owner);
+            }
+        }
+
+        // Sort by address (required by Safe)
+        approvedOwners.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+
+        // Build signatures - for approved hashes, use r=owner, s=0, v=1
+        let signatures = '0x';
+        for (const owner of approvedOwners.slice(0, Number(threshold))) {
+            // r = owner address padded to 32 bytes
+            const r = ethers.zeroPadValue(owner, 32);
+            // s = 0
+            const s = ethers.zeroPadValue('0x00', 32);
+            // v = 1 for approved hash
+            const v = '01';
+            signatures += r.slice(2) + s.slice(2) + v;
+        }
+
+        console.log('\nSignatures:', signatures);
+        console.log('\nExecuting transaction...');
+
+        const safeWithSigner = safe.connect(signer);
+        const execTx = await safeWithSigner.execTransaction(
+            txParams.to,
+            txParams.value,
+            txParams.data,
+            txParams.operation,
+            txParams.safeTxGas,
+            txParams.baseGas,
+            txParams.gasPrice,
+            txParams.gasToken,
+            txParams.refundReceiver,
+            signatures,
+        );
+        console.log('Exec TX:', execTx.hash);
+        const receipt = await execTx.wait();
+        console.log('\n✓ Transaction executed!');
+        console.log('Block:', receipt.blockNumber);
+    } else {
+        console.log(`\n⏳ Need ${Number(threshold) - Number(approvalCount)} more approvals.`);
+        console.log('Run this script again with a different KMS key (user2 or user3).');
+    }
+}
+
+main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+});

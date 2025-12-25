@@ -4,7 +4,7 @@ import { expect } from 'chai';
 import path = require('path');
 import fs = require('fs');
 import * as dotenv from 'dotenv';
-import { ethers } from 'hardhat';
+import hre, { ethers } from 'hardhat';
 import { supportedBridgeContracts, transactionTypes, genOperation } from '../utils';
 import { AGGCHAIN_CONTRACT_NAMES } from '../../src/utils-common-aggchain';
 import { ConsensusContracts, VerifierType } from '../../src/pessimistic-utils';
@@ -71,8 +71,8 @@ async function main() {
     // Load provider
     const currentProvider = getProviderAdjustingMultiplierGas(addRollupTypeParameters, ethers);
 
-    // Load deployer
-    const deployer = await getDeployerFromParameters(currentProvider, addRollupTypeParameters, ethers);
+    // Load deployer (pass hre for KMS support)
+    const deployer = await getDeployerFromParameters(currentProvider, addRollupTypeParameters, ethers, hre);
     logger.info(`Using deployer: ${deployer.address}`);
 
     const supportedConsensus = Object.values(ConsensusContracts).concat(AggchainContracts);

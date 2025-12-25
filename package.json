@@ -31,6 +31,7 @@
     "license": "pending",
     "devDependencies": {
         "@0xpolygonhermez/zkevm-commonjs": "github:0xPolygonHermez/zkevm-commonjs#v8.0.0-fork.12",
+        "@cuonghx.gu-tech/hardhat-gcp-kms-signer-plugin": "^0.9.3",
         "@nomicfoundation/hardhat-chai-matchers": "^2.0.8",
         "@nomicfoundation/hardhat-network-helpers": "^1.0.12",
         "@nomicfoundation/hardhat-verify": "^1.1.1",

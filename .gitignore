@@ -27,3 +27,5 @@ docker/deploymentOutput
 .DS_Store
 
 *upgrade_output.json
+
+.history

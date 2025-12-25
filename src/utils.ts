@@ -49,10 +49,25 @@ export function getProviderAdjustingMultiplierGas(parameters, connectedEthers) {
  * @param {Object} currentProvider The current provider
  * @param {Object} parameters Json OBject with the script parameters
  * @param {Object} connectedEthers current ethers instance connected to a network
+ * @param {Object} hre optional hardhat runtime environment for KMS support
  * @returns The resolved deployer
  */
-export async function getDeployerFromParameters(currentProvider, parameters, connectedEthers) {
+export async function getDeployerFromParameters(currentProvider, parameters, connectedEthers, hre?: any) {
     let deployer;
+    // Check for GCP KMS signer first (via hardhat runtime environment)
+    if (hre && typeof hre.getKmsSigners === 'function' && process.env.GCP_PROJECT_ID) {
+        try {
+            const kmsSigners = await hre.getKmsSigners();
+            if (kmsSigners && kmsSigners.length > 0) {
+                deployer = kmsSigners[0];
+                console.log('Using GCP KMS signer');
+
+                return deployer;
+            }
+        } catch (e) {
+            console.log('KMS signer not available, falling back to other methods');
+        }
+    }
     if (process.env.DEPLOYER_PRIVATE_KEY) {
         deployer = new connectedEthers.Wallet(process.env.DEPLOYER_PRIVATE_KEY, currentProvider);
     } else if (process.env.MNEMONIC) {

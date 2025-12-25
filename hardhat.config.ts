@@ -9,6 +9,17 @@ import '@typechain/hardhat';
 import '@nomicfoundation/hardhat-ethers';
 import '@nomicfoundation/hardhat-chai-matchers';
 import '@nomicfoundation/hardhat-verify';
+import '@cuonghx.gu-tech/hardhat-gcp-kms-signer-plugin';
+
+const gcpKmsConfigs = [
+    {
+        projectId: process.env.GCP_PROJECT_ID || '',
+        locationId: process.env.GCP_LOCATION_ID || '',
+        keyRingId: process.env.GCP_KEY_RING_ID || '',
+        keyId: process.env.GCP_KEY_ID || '',
+        versionId: process.env.GCP_KEY_VERSION_ID || '1',
+    },
+];
 
 const DEFAULT_MNEMONIC = 'test test test test test test test test test test test junk';
 
@@ -297,6 +308,7 @@ const config: HardhatUserConfig = {
                 initialIndex: 0,
                 count: 20,
             },
+            gcpKmsConfigs,
         },
         localhost: {
             url: 'http://127.0.0.1:8545',

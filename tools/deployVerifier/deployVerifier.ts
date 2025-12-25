@@ -4,7 +4,7 @@ import path = require('path');
 import fs = require('fs');
 
 import * as dotenv from 'dotenv';
-import { ethers } from 'hardhat';
+import hre, { ethers } from 'hardhat';
 import deployParameters from './deploy_verifier_parameters.json';
 
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
@@ -47,15 +47,29 @@ async function main() {
 
     // Load deployer
     let deployer;
-    if (deployParameters.deployerPvtKey) {
-        deployer = new ethers.Wallet(deployParameters.deployerPvtKey, currentProvider);
-    } else if (process.env.MNEMONIC) {
-        deployer = ethers.HDNodeWallet.fromMnemonic(
-            ethers.Mnemonic.fromPhrase(process.env.MNEMONIC),
-            "m/44'/60'/0'/0/0",
-        ).connect(currentProvider);
-    } else {
-        [deployer] = await ethers.getSigners();
+    // Check for GCP KMS signer first
+    if (typeof hre.getKmsSigners === 'function' && process.env.GCP_PROJECT_ID) {
+        try {
+            const kmsSigners = await hre.getKmsSigners();
+            if (kmsSigners && kmsSigners.length > 0) {
+                deployer = kmsSigners[0];
+                console.log('Using GCP KMS signer');
+            }
+        } catch (e) {
+            console.log('KMS signer not available, falling back to other methods');
+        }
+    }
+    if (!deployer) {
+        if (deployParameters.deployerPvtKey) {
+            deployer = new ethers.Wallet(deployParameters.deployerPvtKey, currentProvider);
+        } else if (process.env.MNEMONIC) {
+            deployer = ethers.HDNodeWallet.fromMnemonic(
+                ethers.Mnemonic.fromPhrase(process.env.MNEMONIC),
+                "m/44'/60'/0'/0/0",
+            ).connect(currentProvider);
+        } else {
+            [deployer] = await ethers.getSigners();
+        }
     }
 
     console.log('--> Deploying with: ', deployer.address);
