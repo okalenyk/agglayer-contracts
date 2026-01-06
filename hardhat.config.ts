@@ -264,6 +264,7 @@ const config: HardhatUserConfig = {
                 initialIndex: 0,
                 count: 20,
             },
+            gcpKmsConfigs,
         },
         ropsten: {
             url: process.env.ROPSTEN_PROVIDER
@@ -444,6 +445,14 @@ const config: HardhatUserConfig = {
                 urls: {
                     apiURL: 'https://api.etherscan.io/v2/api?chainid=11155420',
                     browserURL: 'https://sepolia-optimistic.etherscan.io',
+                },
+            },
+            {
+                network: 'mainnet',
+                chainId: 1,
+                urls: {
+                    apiURL: 'https://api.etherscan.io/v2/api?chainid=1',
+                    browserURL: 'https://etherscan.io',
                 },
             },
         ],
